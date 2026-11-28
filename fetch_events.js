@@ -330,6 +330,30 @@ function parseEventbritePage(html, kind, route) {
     return events;
 }
 
+// Eventbrite blocks GitHub Actions runner IPs. In Actions, pages are fetched through
+// a Cloudflare Worker pass-through proxy (it only forwards eventbrite.ca URLs and
+// requires a shared key). Locally (GITHUB_ACTIONS unset) the page is fetched directly,
+// and if the proxy is unreachable or errors it also falls back to a direct fetch.
+const EVENTBRITE_PROXY_URL = process.env.GITHUB_ACTIONS === 'true' ? (process.env.EVENTBRITE_PROXY_URL || null) : null;
+const EVENTBRITE_PROXY_KEY = process.env.EVENTBRITE_PROXY_KEY || null;
+
+async function fetchEventbritePage(url) {
+    const headers = { 'User-Agent': EVENTBRITE_UA, Accept: 'text/html', 'Accept-Language': 'en-CA,en;q=0.9' };
+    if (EVENTBRITE_PROXY_URL && EVENTBRITE_PROXY_KEY) {
+        try {
+            const res = await fetch(`${EVENTBRITE_PROXY_URL}?url=${encodeURIComponent(url)}`, {
+                headers: { ...headers, 'X-Proxy-Key': EVENTBRITE_PROXY_KEY },
+                timeout: 25000,
+            });
+            if (res.ok) return res;
+            console.warn(`  Eventbrite proxy returned HTTP ${res.status}, falling back to direct fetch`);
+        } catch (e) {
+            console.warn(`  Eventbrite proxy failed (${e.message}), falling back to direct fetch`);
+        }
+    }
+    return fetch(url, { headers, timeout: 25000 });
+}
+
 async function fetchEventbriteCategory(kind) {
     const collected = [];
     let succeeded = 0;
@@ -337,10 +361,7 @@ async function fetchEventbriteCategory(kind) {
     for (const route of EVENTBRITE_ROUTES[kind]) {
         try {
             await eventbriteGate();
-            const res = await fetch(`${EVENTBRITE_ROOT}/${route}/`, {
-                headers: { 'User-Agent': EVENTBRITE_UA, Accept: 'text/html', 'Accept-Language': 'en-CA,en;q=0.9' },
-                timeout: 25000,
-            });
+            const res = await fetchEventbritePage(`${EVENTBRITE_ROOT}/${route}/`);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const events = parseEventbritePage(await res.text(), kind, route);
             succeeded++;
