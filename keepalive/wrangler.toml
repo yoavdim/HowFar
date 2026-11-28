@@ -9,5 +9,5 @@ compatibility_date = "2026-11-01"
 workers_dev = false
 
 [triggers]
-# 20:00 UTC, after GitHub's 06:00 schedule, which usually starts hours late.
-crons = ["0 20 * * *"]
+# 20:00 UTC on the 1st and 15th, after GitHub's 06:00 schedule, which usually starts hours late.
+crons = ["0 20 1,15 * *"]
