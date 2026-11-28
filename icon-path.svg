@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="PATH">
+  <!-- Single-colour shape; style.css uses it as a mask so the card colour shows through. -->
+  <defs>
+    <!-- Each stroke is split by a stripe; the crossbar's stripe opens into the
+         left leg's stripe, and the right leg's stripe runs unbroken. -->
+    <mask id="a-stripes">
+      <g transform="translate(50 4)" fill="none" stroke-miterlimit="1">
+        <path stroke="#fff" stroke-width="8" d="M4 44 25 1 46 44"/>
+        <path stroke="#fff" stroke-width="7" d="M11 29H39"/>
+        <path stroke="#000" stroke-width="3.2" d="M4 44 25 1"/>
+        <path stroke="#000" stroke-width="2.6" d="M11.3 29H41"/>
+        <path stroke="#fff" stroke-width="8" d="M25 1 46 44"/>
+        <path stroke="#000" stroke-width="3.2" d="M25 1 46 44"/>
+      </g>
+    </mask>
+  </defs>
+  <!-- P: slab serif -->
+  <path fill-rule="evenodd" d="M5 7H32A12 10 0 0 1 32 27H19V39H24V43H5V39H10V11H5ZM19 12H31A6.5 5 0 0 1 31 22H19Z"/>
+  <!-- A: striped strokes, flat apex and feet (the rect bounds them) -->
+  <rect x="50" y="6" width="50" height="38" mask="url(#a-stripes)"/>
+  <!-- T: plain sans -->
+  <path d="M6 57H44V64H28.5V94H21.5V64H6Z"/>
+  <!-- H: dots -->
+  <g>
+    <circle cx="63" cy="58" r="3.6"/><circle cx="87" cy="58" r="3.6"/>
+    <circle cx="63" cy="66.5" r="3.6"/><circle cx="87" cy="66.5" r="3.6"/>
+    <circle cx="63" cy="75" r="3.6"/><circle cx="71" cy="75" r="3.6"/><circle cx="79" cy="75" r="3.6"/><circle cx="87" cy="75" r="3.6"/>
+    <circle cx="63" cy="83.5" r="3.6"/><circle cx="87" cy="83.5" r="3.6"/>
+    <circle cx="63" cy="92" r="3.6"/><circle cx="87" cy="92" r="3.6"/>
+  </g>
+</svg>

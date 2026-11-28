@@ -435,6 +435,27 @@ body {
     margin: 0;
 }
 
+.event-day-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+}
+
+.day-btn {
+    padding: 0.4rem 0.6rem;
+    border: none;
+    background: none;
+    color: var(--accent-color);
+    font-size: 1rem;
+    cursor: pointer;
+}
+
+.day-btn:disabled {
+    opacity: 0.25;
+    cursor: default;
+}
+
 @keyframes promptFadeIn {
     0% { opacity: 0; transform: translateY(-10px); }
     100% { opacity: 1; transform: translateY(0); }
@@ -466,7 +487,6 @@ body {
     display: flex;
     align-items: center;
     padding: 1.1rem 1.25rem;
-    cursor: pointer;
     transition: background 0.15s ease;
     text-decoration: none;
     color: inherit;
@@ -488,6 +508,18 @@ body {
     text-align: center;
 }
 
+
+/* PATH logo drawn in the card colour, sized like a Font Awesome glyph. The
+   icon box has no content width left after padding; glyphs overflow it, but
+   Firefox shrinks this empty element to nothing unless it is told not to. */
+.fa-path-logo {
+    flex-shrink: 0;
+    width: 1em;
+    height: 1em;
+    background-color: currentColor;
+    -webkit-mask: url(icon-path.svg) center / contain no-repeat;
+    mask: url(icon-path.svg) center / contain no-repeat;
+}
 
 .facility-details {
     flex-grow: 1;
@@ -715,12 +747,9 @@ body {
 .facility-alt-link {
     flex: 1;
     display: flex;
-    align-items: center;
     gap: 0.5rem;
     min-width: 0;
-    padding: 0.7rem 1.25rem 0.7rem 4.75rem;
-    color: inherit;
-    text-decoration: none;
+    padding-left: 4.75rem;
 }
 
 .facility-alt-row:hover {
@@ -730,6 +759,8 @@ body {
 .facility-alt-details {
     flex: 1;
     min-width: 0;
+    align-self: center;
+    padding: 0.7rem 0;
 }
 
 .facility-alt-name,
@@ -750,8 +781,12 @@ body {
 }
 
 .facility-alt-dist {
+    display: flex;
+    align-items: center;
+    padding: 0.7rem 1.25rem 0.7rem 0;
     font-size: 0.8rem;
     color: var(--text-secondary);
+    text-decoration: none;
     flex-shrink: 0;
 }
 

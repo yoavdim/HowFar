@@ -39,6 +39,7 @@ const facilitiesConfigs = [
     { id: 'ttc-metro', name: 'TTC Metro Station', icon: 'fa-train-subway', color: '#EF4444', group: 'ttc' },
     { id: 'ttc-streetcar-ns', name: 'Streetcar (North/South)', icon: 'fa-train-tram', color: '#EF4444', group: 'ttc' },
     { id: 'ttc-streetcar-ew', name: 'Streetcar (East/West)', icon: 'fa-train-tram', color: '#EF4444', group: 'ttc' },
+    { id: 'path', name: 'PATH Entrance', icon: 'fa-path-logo', color: '#EF4444', group: 'ttc' },
     { id: 'library', name: 'Public Library', icon: 'fa-book', color: '#10B981', group: 'facilities' },
     { id: 'park', name: 'Park', icon: 'fa-tree', color: '#10B981', group: 'facilities' },
     { id: 'skating', name: 'Drop-in Skate', icon: 'fa-person-skating', color: '#10B981', group: 'facilities' },
@@ -74,9 +75,40 @@ function orderedFacilityGroups() {
         : [...PLACE_GROUPS, 'open_events', 'culture'];
 }
 
+// Time Machine: the day the event cards show, as whole days after today.
+const MAX_EVENT_DAY_OFFSET = 7;
+let eventDayOffset = 0;
+// Set by fetchAllData: recomputes and re-renders every card.
+let refreshCards = () => {};
+
+function shiftEventDay(delta) {
+    eventDayOffset = Math.min(MAX_EVENT_DAY_OFFSET, Math.max(0, eventDayOffset + delta));
+    refreshCards();
+}
+
+// Local calendar date as YYYY-MM-DD, `offset` days from today.
+function localDateStr(offset = 0) {
+    const date = new Date();
+    date.setDate(date.getDate() + offset);
+    return date.toLocaleDateString('en-CA');
+}
+
+function shortDate(dateStr, options = {}) {
+    return new Date(dateStr + 'T12:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', ...options });
+}
+
 function groupPromptHtml(group) {
     if (group === 'bikes') return '<div class="prompt-text group-prompt">Where shall we go?</div>';
-    if (group === 'open_events') return '<div class="prompt-text group-prompt">Today’s Events</div>';
+    if (group === 'open_events') {
+        const label = eventDayOffset === 0 ? 'Today’s Events'
+            : eventDayOffset === 1 ? 'Tomorrow’s Events'
+            : `${shortDate(localDateStr(eventDayOffset), { weekday: 'short' })} Events`;
+        return '<div class="event-day-nav">'
+            + `<button type="button" class="day-btn" aria-label="Previous day" onclick="shiftEventDay(-1)"${eventDayOffset === 0 ? ' disabled' : ''}><i class="fa-solid fa-chevron-left"></i></button>`
+            + `<div class="prompt-text group-prompt">${label}</div>`
+            + `<button type="button" class="day-btn" aria-label="Next day" onclick="shiftEventDay(1)"${eventDayOffset === MAX_EVENT_DAY_OFFSET ? ' disabled' : ''}><i class="fa-solid fa-chevron-right"></i></button>`
+            + '</div>';
+    }
     return '';
 }
 
@@ -413,17 +445,24 @@ function laptopFriendlyResult(venues) {
     };
 }
 
-// Events happening today that are still useful. Multi-day events remain
+// Events on the given day. Only today is checked against the clock, because no
+// event on a later day can have started or ended yet. Multi-day events remain
 // eligible through endLocalDate when no trustworthy cutoff time is available.
-function eventsToday(events, todayStr) {
+// On later days, an event from an earlier day that ends by 6 a.m. (a party
+// running 10 p.m.–3 a.m.) belongs to the night it started, not to `day`.
+function eventsOnDay(events, day) {
+    const isToday = day === localDateStr();
+    const morning = Date.parse(`${day}T06:00`);
     return (events || []).filter(ev =>
-        ev.localDate <= todayStr
-        && todayStr <= (ev.endLocalDate || ev.localDate)
-        && isEventStillRelevant(ev, todayStr));
+        ev.localDate <= day
+        && day <= (ev.endLocalDate || ev.localDate)
+        && (isToday
+            ? isEventStillRelevant(ev, day)
+            : !(ev.localDate < day && Date.parse(ev.endUtc) <= morning)));
 }
 
 // Soonest first, distance only as a tiebreak within the same day. Used only for
-// the "nothing on today" fallback.
+// the "nothing on the chosen day" fallback.
 function soonestThenNearest(events) {
     const sorted = withDistance(events).sort((a, b) => {
         const ad = a.startUtc || a.localDate;
@@ -435,24 +474,27 @@ function soonestThenNearest(events) {
 }
 
 // Returns { selected, alternatives }. `alternatives` is only ever populated
-// from today's list, so a card showing a future event never offers a "+".
-function pickEvent(events, todayStr, { tiered = false } = {}) {
-    const todays = rankOptions(eventsToday(events, todayStr), { tiered });
-    if (todays.length) {
-        return { selected: todays[0], alternatives: todays.slice(1) };
+// from the chosen day's list, so a card showing a later event never offers a "+".
+function pickEvent(events, day, { tiered = false } = {}) {
+    const onDay = rankOptions(eventsOnDay(events, day), { tiered });
+    if (onDay.length) {
+        return { selected: onDay[0], alternatives: onDay.slice(1) };
     }
     if (!events?.length || userLat == null || userLon == null) {
         return { selected: null, alternatives: [] };
     }
-    const upcoming = events.filter(ev => isEventStillRelevant(ev, todayStr));
+    const upcoming = day === localDateStr()
+        ? events.filter(ev => isEventStillRelevant(ev, day))
+        : events.filter(ev => ev.localDate > day);
     return { selected: soonestThenNearest(upcoming), alternatives: [] };
 }
 
 // Skating sessions carry local "H:MM" start/end times rather than a UTC
-// instant, so "available" here means the session has not finished yet — a
+// instant, so "available" today means the session has not finished yet — a
 // drop-in you can still join partway through, unlike a concert that has already
 // begun. Normalised to localDate so it can share the ranking above.
-function skatingToday(skating, todayStr) {
+function skatingOnDay(skating, day) {
+    const isToday = day === localDateStr();
     const now = new Date();
     const nowMins = now.getHours() * 60 + now.getMinutes();
     const toMins = (hhmm) => {
@@ -460,37 +502,37 @@ function skatingToday(skating, todayStr) {
         return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
     };
     return (skating || [])
-        .filter(sk => sk.date === todayStr
+        .filter(sk => sk.date === day
                    && (!sk.isAdult || getAdultSkatePref())
-                   && toMins(sk.end) > nowMins)
+                   && (!isToday || toMins(sk.end) > nowMins))
         .map(sk => ({ ...sk, localDate: sk.date }));
 }
 
-// NP Square events span whole days and have no times, so "today" is simply the
-// date falling inside the range. They all share one location, so distance
-// ranking is a no-op that preserves source order.
-function npSquareToday(events, todayStr) {
+// NP Square events span whole days and have no times, so a day matches when it
+// falls inside the range. They all share one location, so distance ranking is
+// a no-op that preserves source order.
+function npSquareOnDay(events, day) {
     return (events || [])
-        .filter(ev => ev.start <= todayStr && todayStr <= ev.end)
-        .map(ev => ({ ...ev, localDate: todayStr, lat: NP_SQUARE.lat, lon: NP_SQUARE.lon }));
+        .filter(ev => ev.start <= day && day <= ev.end)
+        .map(ev => ({ ...ev, localDate: day, lat: NP_SQUARE.lat, lon: NP_SQUARE.lon }));
 }
 
-function formatEventCard(ev, todayStr, iconOverride) {
-    const isToday = ev.localDate <= todayStr
-        && todayStr <= (ev.endLocalDate || ev.localDate);
+function formatEventCard(ev, day, iconOverride) {
+    // Label an event with the chosen day when it covers it, otherwise (the
+    // "nothing that day" fallback) with its own start date. Only today's
+    // events can be happening now.
+    const shownDay = ev.localDate <= day && day <= (ev.endLocalDate || ev.localDate)
+        ? day : ev.localDate;
+    const isToday = shownDay === localDateStr();
     const now = Date.now();
     const startMs = Date.parse(ev.startUtc);
     const endMs = Date.parse(ev.endUtc);
-    const isActive = Number.isFinite(startMs)
-        ? now >= startMs && (!Number.isFinite(endMs) || now < endMs)
-        : isToday;
+    const isActive = isToday && (!Number.isFinite(startMs)
+        || (now >= startMs && (!Number.isFinite(endMs) || now < endMs)));
     const time = (!ev.timeTBA && ev.startUtc)
         ? new Date(ev.startUtc).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })
         : null;
-    const when = isToday
-        ? (time ? `Today ${time}` : 'Today')
-        : new Date(ev.localDate + 'T12:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })
-          + (time ? ` ${time}` : '');
+    const when = (isToday ? 'Today' : shortDate(shownDay)) + (time ? ` ${time}` : '');
 
     // Same row layout as every other card: generic name on row 1 (from
     // facilitiesConfigs), the specific thing on row 2, timing on row 3.
@@ -506,13 +548,13 @@ function formatEventCard(ev, todayStr, iconOverride) {
     };
 }
 
-function buildEventCard(events, todayStr, { tiered = false, iconFor = () => null } = {}) {
-    const pick = pickEvent(events, todayStr, { tiered });
+function buildEventCard(events, day, { tiered = false, iconFor = () => null } = {}) {
+    const pick = pickEvent(events, day, { tiered });
     if (!pick.selected) return null;
 
-    const card = formatEventCard(pick.selected, todayStr, iconFor(pick.selected));
+    const card = formatEventCard(pick.selected, day, iconFor(pick.selected));
     card.alternatives = pick.alternatives.map(ev => {
-        const alternative = formatEventCard(ev, todayStr, iconFor(ev));
+        const alternative = formatEventCard(ev, day, iconFor(ev));
         return {
             name: alternative.title,
             meta: alternative.subtitle,
@@ -525,130 +567,113 @@ function buildEventCard(events, todayStr, { tiered = false, iconFor = () => null
     return card;
 }
 
-// Pre-generated events data — produced daily by fetch_events.js via GitHub Actions.
-// Falls back to live CORS-proxied fetches if the file is unavailable (local dev).
+// Pre-generated events data — produced daily by fetch_events.js via GitHub
+// Actions. Returns null when the file is unavailable.
 async function fetchLiveEvents() {
-    let npEvent = null;
-    let nearestSkating = null;
-    let nearestFestival = null;
-    let nearestConcert = null;
-    let nearestSport = null;
-    let nearestGame = null;
-    let nearestParty = null;
-
-    // Step 1: Try the pre-generated JSON (fast, same-origin, no CORS).
     try {
         const res = await fetch('toronto_events.json');
-        if (res.ok) {
-            const data = await res.json();
-
-            // Everything below is filtered on-device so "today" always
-            // reflects the user's clock, not when the Action last ran.
-            const todayStr = new Date().toLocaleDateString('en-CA');
-
-            // NP Square: dedupe by name, then rank. All events share one
-            // location so the ranking preserves source order.
-            const npsSeen = new Set();
-            const npsTodayList = npSquareToday(data.npSquare, todayStr)
-                .filter(ev => !npsSeen.has(ev.name) && npsSeen.add(ev.name));
-            const npsRanked = rankOptions(npsTodayList);
-
-            if (npsRanked.length) {
-                npEvent = {
-                    title: npsRanked[0].name,
-                    subtitle: "Today",
-                    isActive: true,
-                    alternatives: npsRanked.slice(1).map(ev => ({
-                        name: ev.name, meta: "Today",
-                        distance: ev.distance, origLat: ev.lat, origLon: ev.lon
-                    }))
-                };
-            } else {
-                // Nothing on today — show the next one up, with no "+".
-                const future = (data.npSquare || [])
-                    .filter(ev => ev.start > todayStr)
-                    .sort((a, b) => a.start.localeCompare(b.start));
-                const next = future[0];
-                npEvent = {
-                    title: next ? next.name : null,
-                    subtitle: next
-                        ? new Date(next.start + 'T12:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })
-                        : null,
-                    isActive: false,
-                    alternatives: []
-                };
-            }
-
-            if (data.lastUpdated) {
-                const date = new Date(data.lastUpdated);
-                const el = document.getElementById('events-updated-text');
-                if (el) el.textContent = `Events updated: ${date.toLocaleString()}`;
-            }
-
-            // Skating: today's still-running sessions, nearest first.
-            const skateRanked = rankOptions(skatingToday(data.skating, todayStr));
-            if (skateRanked.length) {
-                const best = skateRanked[0];
-                nearestSkating = {
-                    distance: best.distance,
-                    origLat: best.lat,
-                    origLon: best.lon,
-                    title: `${best.start} – ${best.end}`,
-                    overrideName: best.name,
-                    isActive: true,
-                    alternatives: skateRanked.slice(1).map(sk => ({
-                        name: sk.name, meta: `${sk.start} – ${sk.end}`,
-                        distance: sk.distance, origLat: sk.lat, origLon: sk.lon
-                    }))
-                };
-            } else {
-                // Nothing left today — fall back to the next upcoming session.
-                const future = (data.skating || [])
-                    .filter(sk => sk.date > todayStr && (!sk.isAdult || getAdultSkatePref()))
-                    .sort((a, b) => a.date.localeCompare(b.date)
-                        || getDistance(userLat, userLon, a.lat, a.lon) - getDistance(userLat, userLon, b.lat, b.lon));
-                const best = future[0];
-                if (best) {
-                    const day = new Date(best.date + 'T12:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
-                    nearestSkating = {
-                        distance: getDistance(userLat, userLon, best.lat, best.lon),
-                        origLat: best.lat,
-                        origLon: best.lon,
-                        title: `(${day}) ${best.start} – ${best.end}`,
-                        overrideName: best.name,
-                        isActive: false,
-                        alternatives: []
-                    };
-                }
-            }
-
-            // Concerts use the tiered rule; all other event pools are flat.
-            nearestFestival = buildEventCard(data.festivals, todayStr);
-            nearestConcert = buildEventCard(data.concerts, todayStr, { tiered: true });
-            nearestSport = buildEventCard(data.sports, todayStr, {
-                iconFor: event => TEAM_ICONS[event.team],
-            });
-            nearestGame = buildEventCard(data.games, todayStr);
-            nearestParty = buildEventCard(data.parties, todayStr);
-
-            console.log("Loaded pre-generated toronto_events.json");
-            return {
-                npEvent, nearestSkating, nearestFestival, nearestConcert,
-                nearestSport, nearestGame, nearestParty,
-            };
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data.lastUpdated) {
+            const date = new Date(data.lastUpdated);
+            const el = document.getElementById('events-updated-text');
+            if (el) el.textContent = `Events updated: ${date.toLocaleString()}`;
         }
+        console.log("Loaded pre-generated toronto_events.json");
+        return data;
     } catch (e) {
         console.warn("toronto_events.json unavailable:", e.message);
+        return null;
+    }
+}
+
+// Every event card for one day, filtered on-device so "today" always reflects
+// the user's clock, not when the Action last ran.
+function eventCards(data, day) {
+    if (!data) return {};
+    const isToday = day === localDateStr();
+    const dayLabel = isToday ? 'Today' : shortDate(day);
+    let npEvent = null;
+    let nearestSkating = null;
+
+    // NP Square: dedupe by name, then rank. All events share one
+    // location so the ranking preserves source order.
+    const npsSeen = new Set();
+    const npsDayList = npSquareOnDay(data.npSquare, day)
+        .filter(ev => !npsSeen.has(ev.name) && npsSeen.add(ev.name));
+    const npsRanked = rankOptions(npsDayList);
+
+    if (npsRanked.length) {
+        npEvent = {
+            title: npsRanked[0].name,
+            subtitle: dayLabel,
+            isActive: isToday,
+            alternatives: npsRanked.slice(1).map(ev => ({
+                name: ev.name, meta: dayLabel,
+                distance: ev.distance, origLat: ev.lat, origLon: ev.lon
+            }))
+        };
+    } else {
+        // Nothing on that day — show the next one up, with no "+".
+        const future = (data.npSquare || [])
+            .filter(ev => ev.start > day)
+            .sort((a, b) => a.start.localeCompare(b.start));
+        const next = future[0];
+        npEvent = {
+            title: next ? next.name : null,
+            subtitle: next ? shortDate(next.start) : null,
+            isActive: false,
+            alternatives: []
+        };
     }
 
+    // Skating: that day's sessions (today: still running), nearest first. The
+    // card sits outside the events section, so other days carry their date.
+    const skateRanked = rankOptions(skatingOnDay(data.skating, day));
+    if (skateRanked.length) {
+        const best = skateRanked[0];
+        nearestSkating = {
+            distance: best.distance,
+            origLat: best.lat,
+            origLon: best.lon,
+            title: `${isToday ? '' : `(${dayLabel}) `}${best.start} – ${best.end}`,
+            overrideName: best.name,
+            isActive: isToday,
+            alternatives: skateRanked.slice(1).map(sk => ({
+                name: sk.name, meta: `${sk.start} – ${sk.end}`,
+                distance: sk.distance, origLat: sk.lat, origLon: sk.lon
+            }))
+        };
+    } else {
+        // Nothing left that day — fall back to the next upcoming session.
+        const future = (data.skating || [])
+            .filter(sk => sk.date > day && (!sk.isAdult || getAdultSkatePref()))
+            .sort((a, b) => a.date.localeCompare(b.date)
+                || getDistance(userLat, userLon, a.lat, a.lon) - getDistance(userLat, userLon, b.lat, b.lon));
+        const best = future[0];
+        if (best) {
+            nearestSkating = {
+                distance: getDistance(userLat, userLon, best.lat, best.lon),
+                origLat: best.lat,
+                origLon: best.lon,
+                title: `(${shortDate(best.date)}) ${best.start} – ${best.end}`,
+                overrideName: best.name,
+                isActive: false,
+                alternatives: []
+            };
+        }
+    }
+
+    // Concerts use the tiered rule; all other event pools are flat.
     return {
-        npEvent: null,
-        nearestSkating: null,
-        nearestFestival: null,
-        nearestConcert: null,
-        nearestSport: null,
-        nearestGame: null,
-        nearestParty: null,
+        npEvent, nearestSkating,
+        nearestFestival: buildEventCard(data.festivals, day),
+        nearestConcert: buildEventCard(data.concerts, day, { tiered: true }),
+        nearestSport: buildEventCard(data.sports, day, {
+            iconFor: event => TEAM_ICONS[event.team],
+        }),
+        nearestGame: buildEventCard(data.games, day),
+        nearestParty: buildEventCard(data.parties, day),
     };
 }
 
@@ -748,6 +773,10 @@ async function fetchAllData() {
             results['park'] = findNearestOf(data.park, () => true);
         }
 
+        if (data.path) {
+            results['path'] = findNearestOf(data.path, () => true);
+        }
+
         if (data['tim-hortons']) {
             results['tim-hortons'] = findNearestOf(data['tim-hortons'], () => true);
         }
@@ -756,44 +785,49 @@ async function fetchAllData() {
             results['laptop-friendly'] = laptopFriendlyResult(data.laptopFriendly);
         }
 
-        // Hardcoded municipal item — np-square is always available
-        if (liveNpEvent !== undefined) {
+        // Event cards (and skating) are only populated after the daily event
+        // JSON resolves, and are built for the day picked with the arrows.
+        if (data.events !== undefined) {
+            const day = localDateStr(eventDayOffset);
+            const noneOn = eventDayOffset === 0 ? 'today' : `on ${shortDate(day)}`;
+            const {
+                npEvent, nearestSkating, nearestFestival, nearestConcert,
+                nearestSport, nearestGame, nearestParty,
+            } = eventCards(data.events, day);
+
+            // Hardcoded municipal item — np-square is always available
             results['np-square'] = {
                 origLat: NP_SQUARE.lat,
                 origLon: NP_SQUARE.lon,
                 distance: getDistance(userLat, userLon, NP_SQUARE.lat, NP_SQUARE.lon),
-                title: liveNpEvent?.title || "Nothing today",
-                subtitle: liveNpEvent?.subtitle || null,
-                isActive: liveNpEvent?.isActive || false,
-                alternatives: liveNpEvent?.alternatives || []
+                title: npEvent?.title || `Nothing ${noneOn}`,
+                subtitle: npEvent?.subtitle || null,
+                isActive: npEvent?.isActive || false,
+                alternatives: npEvent?.alternatives || []
             };
-        }
-        
-        // Event cards are only populated after the daily event JSON resolves.
-        if (liveFestival !== undefined) results['festival'] = liveFestival || null;
-        if (liveConcert !== undefined) results['concert'] = liveConcert || null;
-        if (liveSport !== undefined) results['sports'] = liveSport || null;
-        if (liveGame !== undefined) results['games'] = liveGame || null;
-        if (liveParty !== undefined) results['parties'] = liveParty || null;
 
-        // Skating card: waits for the events fetch, same as np-square above.
-        if (liveSkating !== undefined) {
-            if (liveSkating) {
+            results['festival'] = nearestFestival || null;
+            results['concert'] = nearestConcert || null;
+            results['sports'] = nearestSport || null;
+            results['games'] = nearestGame || null;
+            results['parties'] = nearestParty || null;
+
+            if (nearestSkating) {
                 results['skating'] = {
-                    distance: liveSkating.distance,
+                    distance: nearestSkating.distance,
                     // origLat/origLon were previously omitted here, which left
                     // the card's navigation link pointing at "undefined".
-                    origLat: liveSkating.origLat,
-                    origLon: liveSkating.origLon,
-                    title: liveSkating.overrideName,
-                    subtitle: liveSkating.title,
-                    isActive: liveSkating.isActive,
-                    alternatives: liveSkating.alternatives || []
+                    origLat: nearestSkating.origLat,
+                    origLon: nearestSkating.origLon,
+                    title: nearestSkating.overrideName,
+                    subtitle: nearestSkating.title,
+                    isActive: nearestSkating.isActive,
+                    alternatives: nearestSkating.alternatives || []
                 };
             } else {
                 results['skating'] = {
                     distance: null,
-                    title: "No drop-in today",
+                    title: `No drop-in ${noneOn}`,
                     isActive: false
                 };
             }
@@ -801,6 +835,7 @@ async function fetchAllData() {
     };
 
     const render = () => renderResults(appResults, appDone);
+    refreshCards = () => { computeCards(); render(); };
 
     const setBikeResults = bikes => {
         currentBikes = bikes;
@@ -829,6 +864,7 @@ async function fetchAllData() {
             data.library = parsed.libraries;
             data.park = [...parsed.parkNodes, ...parsed.parkWays];
             data['tim-hortons'] = parsed.timHortons;
+            data.path = parsed.pathEntrances || [];
 
             computeCards();
             render();
@@ -852,27 +888,9 @@ async function fetchAllData() {
 
     const bikePromise = fetchBikeShareData(setBikeResults);
 
-    let liveNpEvent = null;
-    let liveSkating = null;
-    let liveFestival = null;
-    let liveConcert = null;
-    let liveSport = null;
-    let liveGame = null;
-    let liveParty = null;
-
     const eventsPromise = (async () => {
-        const {
-            npEvent, nearestSkating, nearestFestival, nearestConcert,
-            nearestSport, nearestGame, nearestParty,
-        } = await fetchLiveEvents();
-        liveNpEvent = npEvent;
-        liveSkating = nearestSkating;
-        liveFestival = nearestFestival;
-        liveConcert = nearestConcert;
-        liveSport = nearestSport;
-        liveGame = nearestGame;
-        liveParty = nearestParty;
-        
+        data.events = await fetchLiveEvents();
+
         if (appDone) {
             computeCards();
             render();
@@ -1117,15 +1135,9 @@ function initMenu() {
 
     const adultToggle = document.getElementById('adult-skate-toggle');
     adultToggle.checked = getAdultSkatePref();
-    adultToggle.addEventListener('change', async () => {
+    adultToggle.addEventListener('change', () => {
         setAdultSkatePref(adultToggle.checked);
-        if (appResults && Object.keys(appResults).length > 0) {
-            const { nearestSkating: sk } = await fetchLiveEvents();
-            appResults['skating'] = sk 
-                ? { distance: sk.distance, title: sk.overrideName, subtitle: sk.title, isActive: sk.isActive }
-                : { distance: null, title: "No drop-in today", isActive: false };
-            renderResults(appResults, true);
-        }
+        refreshCards();
     });
 
     const clearBtn = dropdown.querySelector('#clear-cache-btn');
@@ -1258,13 +1270,13 @@ function alternativesHtml(config, item) {
             : '';
         return `
             <div class="facility-alt-row">
-                <a href="${mapUrl}" ${targetAttr} data-nav-type="${isAndroid ? 'android' : isIOS ? 'ios' : 'web'}" data-name="${config.name}" class="facility-alt-link">
+                <div class="facility-alt-link">
                     <div class="facility-alt-details">
                         <div class="facility-alt-name">${alt.name}</div>
                         <div class="facility-alt-meta"${alt.isActive ? ' style="color: var(--success-color); font-weight: 500;"' : ''}>${alt.meta}</div>
                     </div>
-                    <div class="facility-alt-dist">${formatDistance(alt.distance)}</div>
-                </a>
+                    <a href="${mapUrl}" ${targetAttr} data-nav-type="${isAndroid ? 'android' : isIOS ? 'ios' : 'web'}" data-name="${config.name}" class="facility-alt-dist">${formatDistance(alt.distance)}</a>
+                </div>
                 ${externalLink}
             </div>`;
     }).join('');
@@ -1344,22 +1356,22 @@ function renderFacilityItem(config, results, isDone) {
                 : `<div class="facility-icon" style="${iconStyles}" onclick="event.preventDefault(); event.stopPropagation();">${iconHtml}</div>`
             }
             
-            <a href="${mapUrl}" ${targetAttr} data-nav-type="${isAndroid ? 'android' : isIOS ? 'ios' : 'web'}" data-name="${config.name}" style="flex: 1; display: flex; align-items: center; padding: 1.1rem 1.25rem 1.1rem 0; color: inherit; text-decoration: none; min-width: 0;">
-                <div class="facility-details" style="flex: 1; min-width: 0;">
+            <div style="flex: 1; display: flex; min-width: 0;">
+                <div class="facility-details" style="flex: 1; min-width: 0; align-self: center; padding: 1.1rem 0.5rem 1.1rem 0;">
                     <div class="facility-name"><span class="facility-name-text">${item.overrideName || config.name}</span>${expandToggleHtml(config, item)}</div>
                     <div class="facility-meta" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ${item.isActive && !HIGHLIGHTS_SUBTITLE.has(config.id) ? 'color: var(--success-color); font-weight: 500;' : ''}">${item.title}</div>
                     ${item.subtitle ? `<div class="facility-status" style="${item.isActive && HIGHLIGHTS_SUBTITLE.has(config.id) ? 'color: var(--success-color); font-weight: 500;' : 'color: var(--text-secondary); font-weight: 400;'}">${item.subtitle}</div>` : ''}
                     ${item.fallback ? `<div class="facility-status">Nearest stop · direction unknown</div>` : ''}
                     ${item.status ? `<div class="facility-status">${bikeStatusText(item, config.id)}</div>` : ''}
                 </div>
-                <div class="facility-distance" style="margin-left: 0.5rem; text-align: right; ${d == null ? 'opacity: 0;' : ''}">
+                <a href="${mapUrl}" ${targetAttr} data-nav-type="${isAndroid ? 'android' : isIOS ? 'ios' : 'web'}" data-name="${config.name}" class="facility-distance" style="justify-content: center; padding: 1.1rem 1.25rem 1.1rem 0.5rem; text-align: right; color: inherit; text-decoration: none; ${d == null ? 'opacity: 0;' : ''}">
                     <div class="distance-value">${formatDistance(d)}</div>
                     <div class="direction-compass">
                         <i class="fa-solid fa-location-arrow compass-arrow" style="transform: rotate(${bearing - 45}deg);"></i>
                         <i class="fa-solid fa-chevron-right" style="font-size: 0.7rem; opacity: 0.5;"></i>
                     </div>
-                </div>
-            </a>
+                </a>
+            </div>
         </div>${alternativesHtml(config, item)}`;
 }
 

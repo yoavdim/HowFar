@@ -7,6 +7,7 @@ import zipfile
 import csv
 import io
 import os
+import re
 import sys
 import time
 
@@ -151,6 +152,8 @@ def fetch_overpass_grid():
             nwr["amenity"="library"]({bbox});
             nwr["brand"~"Tim Hortons",i]({bbox});
             nwr["name"~"Tim Hortons",i]({bbox});
+            node["entrance"]["name"~"PATH"]({bbox});
+            node["door"]["name"~"PATH"]({bbox});
         );
         out center;"""
 
@@ -222,6 +225,14 @@ def clean_element(e):
         
     return obj
 
+# OSM names PATH entrances after their building, e.g. "Royal Bank Plaza (PATH)",
+# "Scotia Plaza (PATH access)", "Entrance from Commerce Court (via PATH)".
+def path_building(name):
+    name = re.sub(r'^(?:North |South )?Entrance from ', '', name)
+    name = re.sub(r'\s*\((?:via )?PATH(?: access)?\)$', '', name)
+    name = re.sub(r'\s*-\s*Union PATH Access$', ' (Union)', name)
+    return re.sub(r' L\d$', '', name).strip()
+
 def main():
     print("--- Starting HowFar Toronto Data Generator ---")
     
@@ -246,6 +257,7 @@ def main():
     libraries = [n for n in elements if n.get("tags", {}).get("amenity") == "library" and ("toronto public library" in n.get("tags", {}).get("operator", "").lower() or "toronto public library" in n.get("tags", {}).get("name", "").lower())]
     tims = [n for n in elements if "tim hortons" in n.get("tags", {}).get("brand", "").lower() or "tim hortons" in n.get("tags", {}).get("name", "").lower()]
     metro = [n for n in elements if n.get("tags", {}).get("railway") == "station" and ("ttc" in n.get("tags", {}).get("network", "").lower() or "ttc" in n.get("tags", {}).get("operator", "").lower())]
+    path_entrances = [n for n in elements if n.get("type") == "node" and "PATH" in n.get("tags", {}).get("name", "") and ("entrance" in n["tags"] or "door" in n["tags"])]
 
     import datetime
     
@@ -256,7 +268,8 @@ def main():
         "libraries": [clean_element(n) for n in libraries],
         "parkNodes": [],
         "parkWays": park_ways,
-        "timHortons": [clean_element(n) for n in tims]
+        "timHortons": [clean_element(n) for n in tims],
+        "pathEntrances": [{**clean_element(n), "tags": {"name": path_building(n["tags"]["name"])}} for n in path_entrances]
     }
     
     with open('toronto_data.json', 'w') as f:

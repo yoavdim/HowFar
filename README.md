@@ -41,14 +41,15 @@ behaves like a native app, offline cache included.
 | Group      | Cards                                                      |
 | ------------| ------------------------------------------------------------|
 | Bikes      | Bike Share bikes available, return docks available         |
-| TTC        | Metro station, streetcar (N/S), streetcar (E/W)            |
+| TTC        | Metro station, streetcar (N/S), streetcar (E/W), PATH entrance |
 | Facilities | Public library, park, drop-in skate                        |
 | Cafes      | Laptop Friendly, Tim Hortons                               |
 | Events     | NP Square + festivals; concerts + sports + games + parties |
 
 The seven event cards (NP Square, festivals, concerts, sports, games, parties,
-and skating) show a **+** beside the title when two or more options are on today,
-expanding to list the rest.
+and skating) show a **+** beside the title when two or more options are on the
+chosen day, expanding to list the rest. The arrows beside the events heading
+move those cards up to seven days ahead.
 
 Preferences live in `localStorage` and are set from the ⋮ menu: which section
 appears first (places / events), bike type (regular / electric / both), hide TTC,
@@ -85,7 +86,7 @@ python3 generate_data.py
 
 Sources: TTC GTFS feed (streetcars and stations), Toronto Open Data green-spaces
 GeoJSON (parks), and Overpass API over a 5×5 grid of the city (libraries, Tim
-Hortons, TTC stations). Overpass is queried by grid because a single city-wide
+Hortons, TTC stations, PATH entrances). Overpass is queried by grid because a single city-wide
 query times out; failed cells are retried once, and the script **aborts without
 writing** if any cell still fails, so a partial result can never overwrite good data.
 

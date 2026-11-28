@@ -1,4 +1,4 @@
-const CACHE_NAME = 'howfar-cache-v5';
+const CACHE_NAME = 'howfar-cache-v6';
 
 const CACHE_ASSETS = [
     './',
@@ -11,7 +11,8 @@ const CACHE_ASSETS = [
     './manifest.json',
     './icon-192.png',
     './icon-512.png',
-    './icon.png'
+    './icon.png',
+    './icon-path.svg'
 ];
 
 const GENERATED_DATA = [
