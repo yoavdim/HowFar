@@ -61,9 +61,9 @@ jobs:
           # cleanly; Eventbrite and City data still run.
           TICKETMASTER_API_KEY: ${{ secrets.TICKETMASTER_API_KEY }}
           # Eventbrite blocks Actions IPs, so its pages go through a Cloudflare
-          # Worker proxy. The shared key is a repo secret; the Worker has the same key.
-          EVENTBRITE_PROXY_URL: https://howfar-eventbrite-proxy.yoav-dim.workers.dev/
-          EVENTBRITE_PROXY_KEY: ${{ secrets.EVENTBRITE_PROXY_KEY }}
+          # gatherer Worker. The shared key is a repo secret; the Worker has the same key.
+          GATHERER_URL: https://cloudflare-gatherer.yoav-dim.workers.dev/
+          GATHERER_KEY: ${{ secrets.GATHERER_KEY }}
         run: |
           npm install
           node fetch_events.js
