@@ -15,6 +15,7 @@ const EVENTBRITE_ROUTES = {
     parties: ["parties", "raves", "dance-party"],
 };
 const EVENTBRITE_SPACING_MS = 1000;
+const EVENTBRITE_MAX_PAGES = 8;
 const EVENTBRITE_UA = 'HowFar-Toronto/1.0 (+https://github.com/yoavdim/HowFar)';
 const EVENTBRITE_EVENT_HOSTS = new Set(['www.eventbrite.ca', 'www.eventbrite.com', 'www.eventbrite.co.uk']);
 const BROWSER_UA = 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:155.0) Gecko/20100101 Firefox/155.0';
@@ -359,17 +360,31 @@ async function fetchEventbriteCategory(kind) {
     let succeeded = 0;
 
     for (const route of EVENTBRITE_ROUTES[kind]) {
-        try {
-            await eventbriteGate();
-            const res = await fetchEventbritePage(`${EVENTBRITE_ROOT}/${route}/`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const events = parseEventbritePage(await res.text(), kind, route);
-            succeeded++;
-            collected.push(...events);
-            console.log(`  Eventbrite ${route}: ${events.length} matching events`);
-        } catch (e) {
-            console.warn(`  Eventbrite ${route} fetch failed: ${e.message}`);
+        const seen = new Set();
+        let routeTotal = 0;
+        for (let page = 1; page <= EVENTBRITE_MAX_PAGES; page++) {
+            try {
+                await eventbriteGate();
+                const pageUrl = `${EVENTBRITE_ROOT}/${route}/${page > 1 ? `?page=${page}` : ''}`;
+                let res = await fetchEventbritePage(pageUrl);
+                if (res.status === 429) { await sleep(8000); res = await fetchEventbritePage(pageUrl); }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const html = await res.text();
+                const ids = [...eventbriteTimings(html).keys()];
+                if (page > 1 && !ids.some(id => !seen.has(id))) break;
+                ids.forEach(id => seen.add(id));
+                const events = parseEventbritePage(html, kind, route);
+                if (page === 1) succeeded++;
+                collected.push(...events);
+                routeTotal += events.length;
+            } catch (e) {
+                // Past the last page Eventbrite returns no listing data; only page 1 failing is an error.
+                if (page > 1) break;
+                console.warn(`  Eventbrite ${route} fetch failed: ${e.message}`);
+                break;
+            }
         }
+        console.log(`  Eventbrite ${route}: ${routeTotal} matching events from ${seen.size} listings`);
     }
 
     if (!succeeded) return null;
