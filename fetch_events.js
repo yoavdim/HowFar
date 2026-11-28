@@ -332,24 +332,24 @@ function parseEventbritePage(html, kind, route) {
 }
 
 // Eventbrite blocks GitHub Actions runner IPs. In Actions, pages are fetched through
-// a Cloudflare Worker pass-through proxy (it only forwards eventbrite.ca URLs and
+// a Cloudflare gatherer Worker (it only fetches eventbrite.ca URLs and
 // requires a shared key). Locally (GITHUB_ACTIONS unset) the page is fetched directly,
-// and if the proxy is unreachable or errors it also falls back to a direct fetch.
-const EVENTBRITE_PROXY_URL = process.env.GITHUB_ACTIONS === 'true' ? (process.env.EVENTBRITE_PROXY_URL || null) : null;
-const EVENTBRITE_PROXY_KEY = process.env.EVENTBRITE_PROXY_KEY || null;
+// and if the gatherer is unreachable or errors it also falls back to a direct fetch.
+const GATHERER_URL = process.env.GITHUB_ACTIONS === 'true' ? (process.env.GATHERER_URL || null) : null;
+const GATHERER_KEY = process.env.GATHERER_KEY || null;
 
 async function fetchEventbritePage(url) {
     const headers = { 'User-Agent': EVENTBRITE_UA, Accept: 'text/html', 'Accept-Language': 'en-CA,en;q=0.9' };
-    if (EVENTBRITE_PROXY_URL && EVENTBRITE_PROXY_KEY) {
+    if (GATHERER_URL && GATHERER_KEY) {
         try {
-            const res = await fetch(`${EVENTBRITE_PROXY_URL}?url=${encodeURIComponent(url)}`, {
-                headers: { ...headers, 'X-Proxy-Key': EVENTBRITE_PROXY_KEY },
+            const res = await fetch(`${GATHERER_URL}?url=${encodeURIComponent(url)}`, {
+                headers: { ...headers, 'X-Gatherer-Key': GATHERER_KEY },
                 timeout: 25000,
             });
             if (res.ok) return res;
-            console.warn(`  Eventbrite proxy returned HTTP ${res.status}, falling back to direct fetch`);
+            console.warn(`  Cloudflare gatherer returned HTTP ${res.status}, falling back to direct fetch`);
         } catch (e) {
-            console.warn(`  Eventbrite proxy failed (${e.message}), falling back to direct fetch`);
+            console.warn(`  Cloudflare gatherer failed (${e.message}), falling back to direct fetch`);
         }
     }
     return fetch(url, { headers, timeout: 25000 });
