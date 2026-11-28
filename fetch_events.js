@@ -363,26 +363,46 @@ async function fetchEventbriteCategory(kind) {
         const seen = new Set();
         let routeTotal = 0;
         for (let page = 1; page <= EVENTBRITE_MAX_PAGES; page++) {
-            try {
-                await eventbriteGate();
-                const pageUrl = `${EVENTBRITE_ROOT}/${route}/${page > 1 ? `?page=${page}` : ''}`;
-                let res = await fetchEventbritePage(pageUrl);
-                if (res.status === 429) { await sleep(8000); res = await fetchEventbritePage(pageUrl); }
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                const html = await res.text();
-                const ids = [...eventbriteTimings(html).keys()];
-                if (page > 1 && !ids.some(id => !seen.has(id))) break;
-                ids.forEach(id => seen.add(id));
-                const events = parseEventbritePage(html, kind, route);
-                if (page === 1) succeeded++;
-                collected.push(...events);
-                routeTotal += events.length;
-            } catch (e) {
-                // Past the last page Eventbrite returns no listing data; only page 1 failing is an error.
-                if (page > 1) break;
-                console.warn(`  Eventbrite ${route} fetch failed: ${e.message}`);
+            const pageUrl = `${EVENTBRITE_ROOT}/${route}/${page > 1 ? `?page=${page}` : ''}`;
+            // Eventbrite intermittently serves throttled (429), truncated or
+            // duplicate pages mid-listing. Treating the first bad page as the
+            // end of the route silently drops every event on the remaining
+            // pages, so each page gets one retry before the route gives up.
+            let events = null, ids = null, endOfRoute = false, lastError = null;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    await eventbriteGate();
+                    if (attempt) await sleep(5000);
+                    let res = await fetchEventbritePage(pageUrl);
+                    if (res.status === 429) { await sleep(8000); res = await fetchEventbritePage(pageUrl); }
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const html = await res.text();
+                    const pageIds = [...eventbriteTimings(html).keys()];
+                    if (page > 1 && !pageIds.some(id => !seen.has(id))) {
+                        // Usually the end of the route — but a transient bad
+                        // page looks the same, so confirm it on the retry.
+                        if (attempt === 0) continue;
+                        endOfRoute = true;
+                        break;
+                    }
+                    ids = pageIds;
+                    events = parseEventbritePage(html, kind, route);
+                    break;
+                } catch (e) {
+                    lastError = e;
+                }
+            }
+            if (endOfRoute) break;
+            if (!events) {
+                // Only page 1 failing is a route-level error; later pages just stop the route early.
+                if (page === 1) console.warn(`  Eventbrite ${route} fetch failed: ${lastError?.message}`);
+                else console.warn(`  Eventbrite ${route} page ${page} failed twice (${lastError?.message}); stopping route early`);
                 break;
             }
+            ids.forEach(id => seen.add(id));
+            if (page === 1) succeeded++;
+            collected.push(...events);
+            routeTotal += events.length;
         }
         console.log(`  Eventbrite ${route}: ${routeTotal} matching events from ${seen.size} listings`);
     }
