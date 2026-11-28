@@ -44,12 +44,14 @@ behaves like a native app, offline cache included.
 | TTC        | Metro station, streetcar (N/S), streetcar (E/W), PATH entrance |
 | Facilities | Public library, park, drop-in skate                        |
 | Cafes      | Laptop Friendly, Tim Hortons                               |
-| Events     | NP Square + festivals; concerts + sports + games + parties |
+| Events     | NP Square + festivals; concerts + music festivals + sports + games + parties |
 
-The seven event cards (NP Square, festivals, concerts, sports, games, parties,
-and skating) show a **+** beside the title when two or more options are on the
-chosen day, expanding to list the rest. The arrows beside the events heading
-move those cards up to seven days ahead.
+The eight event cards (NP Square, festivals, concerts, music festivals, sports,
+games, parties, and skating) show a **+** beside the title when two or more
+options are on the chosen day, expanding to list the rest. The arrows beside the
+events heading move those cards up to seven days ahead. Music festivals only
+appear when one within 110 km is on in the next two months, and their **+**
+lists every festival in that window.
 
 Preferences live in `localStorage` and are set from the ⋮ menu: which section
 appears first (places / events), bike type (regular / electric / both), hide TTC,
@@ -105,6 +107,7 @@ every push to `master`. Not committed; it only exists in the deployed artifact.
 | City of Toronto events feed       | Festivals                               | Parade + Street Festival JSON |
 | Ticketmaster Discovery            | Concerts, parties, sports               | Needs `TICKETMASTER_API_KEY`  |
 | Eventbrite Toronto search         | Festivals, games, parties               | JSON-LD plus embedded event times |
+| Music Festival Wizard             | Music festivals within 110 km           | Site's festival list, fetched monthly |
 
 Run it locally with:
 

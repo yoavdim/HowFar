@@ -46,6 +46,7 @@ const facilitiesConfigs = [
     { id: 'np-square', name: 'NP Square', icon: 'fa-landmark', color: '#8B5CF6', group: 'open_events' },
     { id: 'festival', name: 'Festivals', icon: 'fa-masks-theater', color: '#8B5CF6', group: 'open_events' },
     { id: 'concert', name: 'Concerts', icon: 'fa-music', color: '#8B5CF6', group: 'culture' },
+    { id: 'music-festival', name: 'Music Festivals', icon: 'fa-guitar', color: '#8B5CF6', group: 'culture' },
     { id: 'sports', name: 'Sports', icon: 'fa-basketball', color: '#8B5CF6', group: 'culture' },
     { id: 'games', name: 'Games', icon: 'fa-chess-knight', color: '#8B5CF6', group: 'culture' },
     { id: 'parties', name: 'Parties', icon: 'fa-compact-disc', color: '#8B5CF6', group: 'culture' },
@@ -59,7 +60,7 @@ const TEAM_ICONS = { jays: 'fa-baseball', leafs: 'fa-hockey-puck', raptors: 'fa-
 // Cards where "happening now/today" is conveyed by the timing on row 3 rather
 // than by the name on row 2, so the green highlight belongs on the subtitle.
 const HIGHLIGHTS_SUBTITLE = new Set([
-    'skating', 'festival', 'concert', 'sports', 'games', 'parties', 'laptop-friendly'
+    'skating', 'festival', 'concert', 'music-festival', 'sports', 'games', 'parties', 'laptop-friendly'
 ]);
 
 // No ticket prices: Discovery API returns no priceRanges for Toronto events
@@ -548,12 +549,19 @@ function formatEventCard(ev, day, iconOverride) {
     };
 }
 
-function buildEventCard(events, day, { tiered = false, iconFor = () => null } = {}) {
+// listAll: the "+" offers every other event in `events`, soonest first, instead
+// of only the other options on the chosen day.
+function buildEventCard(events, day, { tiered = false, iconFor = () => null, listAll = false } = {}) {
     const pick = pickEvent(events, day, { tiered });
     if (!pick.selected) return null;
 
     const card = formatEventCard(pick.selected, day, iconFor(pick.selected));
-    card.alternatives = pick.alternatives.map(ev => {
+    const others = listAll
+        ? withDistance(events.filter(ev => ev.id !== pick.selected.id))
+            .sort((a, b) => a.localDate.localeCompare(b.localDate) || a.distance - b.distance)
+        : pick.alternatives;
+    if (listAll) card.alternativesLabel = 'more coming up';
+    card.alternatives = others.map(ev => {
         const alternative = formatEventCard(ev, day, iconFor(ev));
         return {
             name: alternative.title,
@@ -664,6 +672,14 @@ function eventCards(data, day) {
         }
     }
 
+    // Music festivals are announced months ahead: the card only appears when
+    // one is on within the next two months, and its "+" lists all of them.
+    const twoMonths = new Date();
+    twoMonths.setMonth(twoMonths.getMonth() + 2);
+    const festivalsSoon = (data.musicFestivals || []).filter(ev =>
+        ev.localDate <= twoMonths.toLocaleDateString('en-CA')
+        && (ev.endLocalDate || ev.localDate) >= day);
+
     // Concerts use the tiered rule; all other event pools are flat.
     return {
         npEvent, nearestSkating,
@@ -674,6 +690,7 @@ function eventCards(data, day) {
         }),
         nearestGame: buildEventCard(data.games, day),
         nearestParty: buildEventCard(data.parties, day),
+        nearestMusicFestival: buildEventCard(festivalsSoon, day, { listAll: true }),
     };
 }
 
@@ -792,7 +809,7 @@ async function fetchAllData() {
             const noneOn = eventDayOffset === 0 ? 'today' : `on ${shortDate(day)}`;
             const {
                 npEvent, nearestSkating, nearestFestival, nearestConcert,
-                nearestSport, nearestGame, nearestParty,
+                nearestSport, nearestGame, nearestParty, nearestMusicFestival,
             } = eventCards(data.events, day);
 
             // Hardcoded municipal item — np-square is always available
@@ -811,6 +828,10 @@ async function fetchAllData() {
             results['sports'] = nearestSport || null;
             results['games'] = nearestGame || null;
             results['parties'] = nearestParty || null;
+
+            // Null when nothing is on in the next two months; visibleConfigs
+            // then hides the card.
+            results['music-festival'] = nearestMusicFestival || null;
 
             if (nearestSkating) {
                 results['skating'] = {
@@ -1377,7 +1398,9 @@ function renderFacilityItem(config, results, isDone) {
 
 function visibleConfigs(group) {
     const hideSports = getHideSportsPref();
-    return facilitiesConfigs.filter(c => c.group === group && !(hideSports && c.id === 'sports'));
+    return facilitiesConfigs.filter(c => c.group === group
+        && !(hideSports && c.id === 'sports')
+        && (c.id !== 'music-festival' || appResults['music-festival']));
 }
 
 function renderResults(results, isDone = false) {

@@ -512,6 +512,59 @@ async function fetchTorontoFestivals() {
     }
 }
 
+// --- Music Festival Wizard (music festivals) ------------------------------
+// The site's own festival list: one JSON file holding every listed festival
+// worldwide (~3,000) with dates, "City, ST" and coordinates, so no geocoding is
+// needed. Festivals have dates but no times, so they cover whole days.
+const MUSIC_FESTIVALS_URL = 'https://www.musicfestivalwizard.com/wp-content/uploads/data/festivals-json/festivals-desktop.json';
+// Reaches Hamilton (59km), all of Niagara (Fort Erie 90km), Guelph and Orillia.
+const MUSIC_FESTIVAL_RADIUS_KM = 110;
+// Festivals are announced months ahead, so a monthly fetch of the 2.4MB file is enough.
+const MUSIC_FESTIVAL_REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
+
+async function fetchMusicFestivals() {
+    try {
+        const res = await fetch(MUSIC_FESTIVALS_URL, {
+            headers: { 'User-Agent': EVENTBRITE_UA, Accept: 'application/json' }, timeout: 40000,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const festivals = (await res.json())?.festivals;
+        if (!Array.isArray(festivals) || !festivals.length) throw new Error('festival list missing');
+
+        const today = torontoDateString();
+        const events = [];
+        for (const item of festivals) {
+            const lat = Number(item.festivalLocation?.lat);
+            const lon = Number(item.festivalLocation?.lng);
+            const localDate = String(item.startDate || '');
+            const endLocalDate = String(item.endDate || item.startDate || '');
+            if (!item.name || !/^\d{4}-\d{2}-\d{2}$/.test(localDate) || endLocalDate < today) continue;
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)
+                || distanceFromTorontoKm(lat, lon) > MUSIC_FESTIVAL_RADIUS_KM) continue;
+
+            events.push(normalizeTimedEvent({
+                id: `mfw-${item.id}`,
+                eventType: 'music-festival',
+                name: String(item.name).trim(),
+                venueName: String(item.location || 'Venue TBA').trim(),
+                lat, lon,
+                localDate, endLocalDate,
+                timeTBA: true,
+                timeZone: 'America/Toronto',
+                url: item.url || null,
+                source: 'musicfestivalwizard',
+            }));
+        }
+
+        events.sort(dateThenName);
+        console.log(`Music festivals: ${events.length} within ${MUSIC_FESTIVAL_RADIUS_KM}km`);
+        return events;
+    } catch (e) {
+        console.warn(`Music festivals fetch failed: ${e.message}`);
+        return null;
+    }
+}
+
 async function fetchConcerts() {
     if (!TM_KEY) {
         console.log("Concerts skipped: TICKETMASTER_API_KEY not set.");
@@ -817,8 +870,12 @@ async function main() {
     console.log("--- HowFar Events Fetcher ---");
 
     const previous = readPrevious();
+    // Monthly source: only fetched once its last successful fetch is 30 days
+    // old (or never happened), so a failure retries the next day.
+    const musicDue = !(Date.now() - Date.parse(previous.sources?.musicFestivals?.fetched)
+        < MUSIC_FESTIVAL_REFRESH_MS);
 
-    const [npsData, eventbriteFestivals, torontoFestivals, gamesData, eventbriteParties, yohomoParties, skatingData, concertsData, sportsData] = await Promise.all([
+    const [npsData, eventbriteFestivals, torontoFestivals, gamesData, eventbriteParties, yohomoParties, skatingData, concertsData, sportsData, musicData] = await Promise.all([
         fetchNpsEvents(),
         fetchEventbriteCategory('festivals'),
         fetchTorontoFestivals(),
@@ -827,7 +884,8 @@ async function main() {
         fetchYohomoParties(previous),
         fetchSkating(),
         fetchConcerts(),
-        fetchSports()
+        fetchSports(),
+        musicDue ? fetchMusicFestivals() : null,
     ]);
 
     const carried = (key, source) => (previous[key] || []).filter(event => event.source === source);
@@ -856,6 +914,9 @@ async function main() {
     const skate = pick('skating', 'Drop-in skating', skatingData, previous, now, degraded);
     const concerts = pick('concerts', 'Concerts', concertsData, previous, now, degraded, { disabled: !TM_KEY });
     const sports = pick('sports', 'Sports', sportsData, previous, now, degraded, { disabled: !TM_KEY });
+    const music = musicDue
+        ? pick('musicFestivals', 'Music festivals', musicData, previous, now, degraded)
+        : { value: previous.musicFestivals, meta: previous.sources.musicFestivals };
     if (festivalData !== null && (torontoFestivals === null || eventbriteFestivals === null)) {
         fest.meta.stale = true;
         fest.meta.carriedFetched = previous.sources?.festivals?.fetched || previous.lastUpdated || null;
@@ -883,6 +944,7 @@ async function main() {
         ...(concertsData === null ? retag(cachedTicketmasterParties, 'parties') : []),
     ], byNameAndVenue).filter(event => (event.endLocalDate || event.localDate) >= today).sort(byStart);
     sports.value = retag(sports.value, 'sports');
+    music.value = (music.value || []).filter(event => event.endLocalDate >= today);
     if (moved.length) console.log(`Club nights moved to parties: ${moved.map(e => e.name).join('; ')}`);
 
     const output = {
@@ -896,7 +958,8 @@ async function main() {
             parties: parties.meta,
             skating: skate.meta,
             concerts: concerts.meta,
-            sports: sports.meta
+            sports: sports.meta,
+            musicFestivals: music.meta
         },
         npSquare: nps.value,
         festivals: fest.value,
@@ -904,13 +967,15 @@ async function main() {
         parties: parties.value,
         skating: skate.value,
         concerts: concerts.value,
-        sports: sports.value
+        sports: sports.value,
+        musicFestivals: music.value
     };
 
     fs.writeFileSync(OUT_FILE, JSON.stringify(output, null, 0));
     console.log(`Wrote ${OUT_FILE} (NPS: ${nps.value.length}, festivals: ${fest.value.length}, ` +
         `games: ${games.value.length}, parties: ${parties.value.length}, skating: ${skate.value.length}, ` +
-        `concerts: ${concerts.value.length}, sports: ${sports.value.length})`);
+        `concerts: ${concerts.value.length}, sports: ${sports.value.length}, ` +
+        `music festivals: ${music.value.length}${musicDue ? '' : ' (monthly, not due)'})`);
 
     if (degraded.length > 0) {
         console.log(`::warning title=Degraded event data::${degraded.length} source(s) failed: ${degraded.join(', ')}`);
@@ -934,7 +999,7 @@ main().catch(e => {
         lastUpdated: new Date().toISOString(),
         sources: {
             npSquare: empty, festivals: empty, games: empty, parties: empty,
-            skating: empty, concerts: empty, sports: empty
+            skating: empty, concerts: empty, sports: empty, musicFestivals: empty
         },
         npSquare: [],
         festivals: [],
@@ -942,7 +1007,8 @@ main().catch(e => {
         parties: [],
         skating: [],
         concerts: [],
-        sports: []
+        sports: [],
+        musicFestivals: []
     }, null, 0));
     process.exit(0); // don't block the deploy — fallback data is still useful
 });
