@@ -1,0 +1,13 @@
+# Deploy from this folder:
+#   npx wrangler login
+#   npx wrangler secret put GITHUB_TOKEN   # fine-grained token: this repo only, Actions read & write
+#   npx wrangler deploy
+name = "howfar-keepalive"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+# Cron only: no public URL.
+workers_dev = false
+
+[triggers]
+# 20:00 UTC, after GitHub's 06:00 schedule, which usually starts hours late.
+crons = ["0 20 * * *"]

@@ -138,6 +138,11 @@ blanking a card. Three mechanisms:
 The build stays green when a city API is down — a flaky third party should not
 block deploying the site.
 
+GitHub disables scheduled workflows after 60 days without repository activity.
+A Cloudflare Worker in `keepalive/` is the safety net: once a day it checks the
+last successful deploy, and if that is over a day old it re-enables the
+workflow (only when GitHub disabled it for inactivity) and starts a run.
+
 ## Notable quirks
 
 Things that look wrong but are deliberate, and things that bit us:
