@@ -11,10 +11,17 @@ const NPS_URL = "https://www.toronto.ca/services-payments/venues-facilities-book
 const EVENTBRITE_ROOT = "https://www.eventbrite.ca/d/canada--toronto";
 const EVENTBRITE_ROUTES = {
     festivals: ["festivals"],
-    games: ["board-games", "blood-on-the-clocktower", "tabletop-games", "dungeons-and-dragons"],
+    games: ["tabletop-board-games"],
     parties: ["parties", "raves", "dance-party"],
 };
-const EVENTBRITE_SPACING_MS = 1000;
+// Organizer pages read directly (first page only: their next 12 events).
+// Everything these organizers post is a game event, so the keyword filter is
+// skipped; only its reject list (trivia) still applies.
+const EVENTBRITE_ORGANIZERS = {
+    games: ["74160242103", "45338834683"], // Changeling Gaming, Snakes & Lattes
+};
+const EVENTBRITE_SPACING_MS = 3000;
+const EVENTBRITE_ROUTE_SPACING_MS = 15000;
 const EVENTBRITE_MAX_PAGES = 8;
 const EVENTBRITE_UA = 'HowFar-Toronto/1.0 (+https://github.com/yoavdim/HowFar)';
 const EVENTBRITE_EVENT_HOSTS = new Set(['www.eventbrite.ca', 'www.eventbrite.com', 'www.eventbrite.co.uk']);
@@ -331,26 +338,64 @@ function parseEventbritePage(html, kind, route) {
     return events;
 }
 
-// Eventbrite blocks GitHub Actions runner IPs. In Actions, pages are fetched through
-// a Cloudflare gatherer Worker (it only fetches eventbrite.ca URLs and
-// requires a shared key). Locally (GITHUB_ACTIONS unset) the page is fetched directly,
-// and if the gatherer is unreachable or errors it also falls back to a direct fetch.
+// Organizer pages embed their next 12 events as JSON in __NEXT_DATA__. Their
+// end time just repeats the start time, so no end time is stored and the app
+// treats these events by date.
+function parseEventbriteOrganizerPage(html, kind, organizer) {
+    const json = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/)?.[1];
+    const upcoming = json && JSON.parse(json)?.props?.pageProps?.upcomingEvents;
+    if (!Array.isArray(upcoming)) throw new Error(`organizer ${organizer}: event list not found`);
+
+    const { reject } = EVENTBRITE_MATCHERS[kind] || {};
+    const today = torontoDateString();
+    const events = [];
+    for (const item of upcoming) {
+        const url = String(item.url || '').split('?')[0];
+        const host = url.match(/^https:\/\/([^/]+)\//)?.[1];
+        const address = item.primary_venue?.address || {};
+        const lat = Number(address.latitude);
+        const lon = Number(address.longitude);
+        const startUtc = zonedDateTimeToUtc(item.start_date, String(item.start_time || '').slice(0, 5), item.timezone);
+        if (!item.eventbrite_event_id || !item.name || item.is_online_event || item.is_cancelled
+            || !startUtc || (item.end_date || item.start_date) < today || !EVENTBRITE_EVENT_HOSTS.has(host)
+            || reject?.test(`${item.name} ${item.summary || ''}`)
+            || !Number.isFinite(lat) || !Number.isFinite(lon)
+            || distanceFromTorontoKm(lat, lon) > Number(TORONTO_RADIUS_KM)) continue;
+
+        events.push(normalizeTimedEvent({
+            id: `eventbrite-${item.eventbrite_event_id}`,
+            eventType: kind === 'festivals' ? 'festival' : kind,
+            name: String(item.name).trim(),
+            venueName: String(item.primary_venue?.name || address.city || 'Venue TBA').trim(),
+            lat, lon,
+            localDate: item.start_date,
+            endLocalDate: item.end_date || item.start_date,
+            startUtc,
+            endUtc: null,
+            timeTBA: false,
+            timeZone: item.timezone,
+            url,
+            source: 'eventbrite',
+        }));
+    }
+    return events;
+}
+
+// Eventbrite blocks GitHub Actions runner IPs, so in Actions every page goes
+// through a Cloudflare gatherer Worker (it only fetches eventbrite.ca URLs and
+// requires a shared key). Its response is returned as-is, including a 429, so
+// the caller's backoff applies; a direct fetch from Actions would only get a
+// 405. Locally (GITHUB_ACTIONS unset) pages are fetched directly.
 const GATHERER_URL = process.env.GITHUB_ACTIONS === 'true' ? (process.env.GATHERER_URL || null) : null;
 const GATHERER_KEY = process.env.GATHERER_KEY || null;
 
 async function fetchEventbritePage(url) {
     const headers = { 'User-Agent': EVENTBRITE_UA, Accept: 'text/html', 'Accept-Language': 'en-CA,en;q=0.9' };
     if (GATHERER_URL && GATHERER_KEY) {
-        try {
-            const res = await fetch(`${GATHERER_URL}?url=${encodeURIComponent(url)}`, {
-                headers: { ...headers, 'X-Gatherer-Key': GATHERER_KEY },
-                timeout: 25000,
-            });
-            if (res.ok) return res;
-            console.warn(`  Cloudflare gatherer returned HTTP ${res.status}, falling back to direct fetch`);
-        } catch (e) {
-            console.warn(`  Cloudflare gatherer failed (${e.message}), falling back to direct fetch`);
-        }
+        return fetch(`${GATHERER_URL}?url=${encodeURIComponent(url)}`, {
+            headers: { ...headers, 'X-Gatherer-Key': GATHERER_KEY },
+            timeout: 25000,
+        });
     }
     return fetch(url, { headers, timeout: 25000 });
 }
@@ -359,10 +404,14 @@ async function fetchEventbriteCategory(kind) {
     const collected = [];
     let succeeded = 0;
 
-    for (const route of EVENTBRITE_ROUTES[kind]) {
+    for (let ri = 0; ri < EVENTBRITE_ROUTES[kind].length; ri++) {
+        const route = EVENTBRITE_ROUTES[kind][ri];
+        if (ri > 0) await sleep(EVENTBRITE_ROUTE_SPACING_MS);
         const seen = new Set();
         let routeTotal = 0;
-        for (let page = 1; page <= EVENTBRITE_MAX_PAGES; page++) {
+        // Page 1 reports how many pages the search has; never read past them.
+        let lastPage = EVENTBRITE_MAX_PAGES;
+        for (let page = 1; page <= lastPage; page++) {
             const pageUrl = `${EVENTBRITE_ROOT}/${route}/${page > 1 ? `?page=${page}` : ''}`;
             // Eventbrite intermittently serves throttled (429), truncated or
             // duplicate pages mid-listing. Treating the first bad page as the
@@ -387,6 +436,10 @@ async function fetchEventbriteCategory(kind) {
                     }
                     ids = pageIds;
                     events = parseEventbritePage(html, kind, route);
+                    if (page === 1) {
+                        const pageCount = Number(html.match(/"page_count":\s*(\d+)/)?.[1]);
+                        if (pageCount > 0) lastPage = Math.min(EVENTBRITE_MAX_PAGES, pageCount);
+                    }
                     break;
                 } catch (e) {
                     lastError = e;
@@ -403,12 +456,34 @@ async function fetchEventbriteCategory(kind) {
             if (page === 1) succeeded++;
             collected.push(...events);
             routeTotal += events.length;
+            // Results run from most to least relevant, so once a page keeps
+            // nothing the rest of the search rarely does either.
+            if (page > 1 && !events.length) break;
         }
         console.log(`  Eventbrite ${route}: ${routeTotal} matching events from ${seen.size} listings`);
     }
 
+    for (const organizer of EVENTBRITE_ORGANIZERS[kind] || []) {
+        try {
+            await eventbriteGate();
+            const url = `https://www.eventbrite.ca/o/${organizer}`;
+            let res = await fetchEventbritePage(url);
+            if (res.status === 429) { await sleep(8000); res = await fetchEventbritePage(url); }
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const events = parseEventbriteOrganizerPage(await res.text(), kind, organizer);
+            succeeded++;
+            collected.push(...events);
+            console.log(`  Eventbrite organizer ${organizer}: ${events.length} events`);
+        } catch (e) {
+            console.warn(`  Eventbrite organizer ${organizer} fetch failed: ${e.message}`);
+        }
+    }
+
     if (!succeeded) return null;
-    const events = dedupeBy(collected, byId).sort(dateThenName);
+    // Recurring organizer events carry a series ID on the organizer page but a
+    // per-date ID in search, so the same event is also matched by name, date and
+    // venue; dedupeBy keeps the search copy, which has an end time.
+    const events = dedupeBy(dedupeBy(collected, byId), byNameAndVenue).sort(dateThenName);
     console.log(`Eventbrite ${kind}: ${events.length} unique events`);
     return events;
 }

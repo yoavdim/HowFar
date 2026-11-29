@@ -1,14 +1,14 @@
-// Safety net for the daily deploy. GitHub disables scheduled workflows in
+// Safety net for the scheduled deploy. GitHub disables scheduled workflows in
 // public repos after 60 days without repository activity, and a disabled
-// workflow ignores workflow_dispatch. Once a day this checks the last
-// successful deploy; if it is over a day old, it re-enables the workflow (only
+// workflow ignores workflow_dispatch. Twice a month (1st and 15th) this checks
+// the last successful deploy; if it is over three days old, it re-enables the workflow (only
 // when GitHub disabled it for inactivity, never when disabled by hand) and
 // starts a run.
 
 const REPO = 'yoavdim/HowFar';
 const WORKFLOW = 'deploy.yml';
 const BRANCH = 'master';
-const STALE_MS = 24 * 60 * 60 * 1000;
+const STALE_MS = 3 * 24 * 60 * 60 * 1000;
 
 async function github(env, method, path, body) {
     const res = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}${path}`, {

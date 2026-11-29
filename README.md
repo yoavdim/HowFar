@@ -107,6 +107,7 @@ every push to `master`. Not committed; it only exists in the deployed artifact.
 | City of Toronto events feed       | Festivals                               | Parade + Street Festival JSON |
 | Ticketmaster Discovery            | Concerts, parties, sports               | Needs `TICKETMASTER_API_KEY`  |
 | Eventbrite Toronto search         | Festivals, games, parties               | JSON-LD plus embedded event times |
+| Eventbrite organizer pages        | Games (Changeling Gaming, Snakes & Lattes) | Next 12 events, first page only |
 | Music Festival Wizard             | Music festivals within 110 km           | Site's festival list, fetched monthly |
 
 Run it locally with:
@@ -139,8 +140,8 @@ The build stays green when a city API is down — a flaky third party should not
 block deploying the site.
 
 GitHub disables scheduled workflows after 60 days without repository activity.
-A Cloudflare Worker in `keepalive/` is the safety net: once a day it checks the
-last successful deploy, and if that is over a day old it re-enables the
+A Cloudflare Worker in `keepalive/` is the safety net: on the 1st and 15th it checks the
+last successful deploy, and if that is over three days old it re-enables the
 workflow (only when GitHub disabled it for inactivity) and starts a run.
 
 ## Notable quirks
@@ -196,10 +197,10 @@ location when GPS is denied), CARTO basemap tiles.
 
 ## Deploying
 
-Push to `master`. The workflow fetches daily events, refreshes Laptop Friendly
+Push to `master`. The workflow fetches events, refreshes Laptop Friendly
 venues when their cached file is at least four weeks old, uploads the whole
-directory as a Pages artifact and deploys. The daily cron does the same on a
-schedule.
+directory as a Pages artifact and deploys. The cron does the same every three
+days.
 
 For concerts and sports, set the API key once:
 

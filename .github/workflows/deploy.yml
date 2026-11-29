@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   schedule:
-    - cron: '0 6 * * *'  # 6am UTC / 2am Toronto — once daily
+    - cron: '0 6 */3 * *'  # 6am UTC / 2am Toronto — every 3 days
   workflow_dispatch:
     inputs:
       force_laptop_friendly_refresh:
